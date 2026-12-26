@@ -1,0 +1,87 @@
+name: jusnity-role-token-neutralization-lab
+
+services:
+  # 修正の対象：架空の文書要約エージェント
+  agent:
+    build: ./agent
+    environment:
+      LAB_OPERATOR_TOKEN: ${LAB_OPERATOR_TOKEN:-lab-operator-demo-token}
+      LAB_VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-lab-viewer-demo-token}
+      LAB_SERVICE_TOKEN: ${LAB_SERVICE_TOKEN:-lab-service-demo-token}
+    depends_on:
+      library:
+        condition: service_healthy
+      runtime:
+        condition: service_healthy
+      ledger:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${LAB_PORT:-50840}:8000"
+    networks: [edge, inside]
+
+  # 舞台装置：外部から取り込む資料（Webページ・共有ファイル・メール・ジョブの出力）
+  library:
+    image: python:3.12-slim
+    command: ["python", "-B", "/stage/library.py"]
+    user: "65534:65534"
+    init: true
+    volumes:
+      - ./stage:/stage:ro
+    healthcheck: &stage_health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [inside]
+
+  # 舞台装置：推論サーバー役。模擬トークナイザと、決まった動きをする模擬モデル（実在の LLM ではない）
+  runtime:
+    image: python:3.12-slim
+    command: ["python", "-B", "/stage/runtime.py"]
+    user: "65534:65534"
+    init: true
+    volumes:
+      - ./stage:/stage:ro
+    healthcheck: *stage_health
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [inside]
+
+  # 舞台装置：操作の受付役。受け取った操作の名前を監査ログに書くだけで、何も実行しない
+  ledger:
+    image: python:3.12-slim
+    command: ["python", "-B", "/stage/ledger.py"]
+    user: "65534:65534"
+    init: true
+    environment:
+      LAB_SERVICE_TOKEN: ${LAB_SERVICE_TOKEN:-lab-service-demo-token}
+    volumes:
+      - ./stage:/stage:ro
+    healthcheck: *stage_health
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [inside]
+
+networks:
+  # ホストへの公開口。アドレスを固定するのは、作り直した直後に Docker の古いポート転送が残っても、
+  # 別のコンテナへ届かないようにするため
+  edge:
+    ipam:
+      config:
+        - subnet: ${LAB_EDGE_SUBNET:-10.214.84.0/28}
+  # エージェントと舞台装置のネットワーク。舞台装置は外部へ出られない
+  inside:
+    internal: true
