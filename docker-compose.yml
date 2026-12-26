@@ -1,4 +1,4 @@
-name: jusnity-role-token-neutralization-lab
+name: jusnity-role-token-neutralization-lab-main
 
 services:
   # 修正の対象：架空の文書要約エージェント
